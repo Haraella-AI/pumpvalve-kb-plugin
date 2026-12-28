@@ -1,0 +1,10 @@
+node_modules/
+.pnpm-store/
+.tmp/
+*.log
+*.bak
+*.swp
+*~
+.DS_Store
+Thumbs.db
+desktop.ini

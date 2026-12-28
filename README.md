@@ -1,14 +1,33 @@
 # 泵阀知识库 — DSH MCP 连接
 
-把服务器上的泵阀设计知识库接进 DSH。**本机不需要 Python，也不存语料**：插件只负责带 token 连远端。
+把服务器上的泵阀设计知识库接进 DSH。**本机不需要 Python，也不存语料**：插件只负责带 token 连远端。服务器端代码位于独立仓库 [pumpvalve-kb](https://github.com/Haraella-AI/pumpvalve-kb)。
 
-> 装一台新机器：步骤见 [插件安装](../docs/deploy/plugin-install.md)；想让 Agent 自己装完并带你配置，
-> 把仓库根目录 [README](../README.md) 里那段提示词整块发给它。
-
-- 服务器：`server/pump/server.py`（streamable-http + Bearer）
+- 服务器端：独立仓库 [pumpvalve-kb](https://github.com/Haraella-AI/pumpvalve-kb)（streamable-http + Bearer）
 - 语料：由服务器决定——`search_book` 的 `books` 字段能看到本次检索覆盖的书
 - 计算：检索结果与整页都带 `scripted`（本页已脚本化的公式 / 表），有多少就有多少
 - 工具：8 个，命名空间 `mcp__pump__*`，服务端下发的工具全部直接可用
+
+## 安装
+
+插件以 Git 仓库安装，**不使用 `.tgz`**。客户端安装机需要 Git，并能访问本仓库与 npm registry；完整步骤（含证书、令牌、验收与故障处理）见 [插件安装](docs/install.md)。
+
+把下面的内容发给 Agent，并把尖括号参数换成实际值：
+
+```text
+请在本机安装「泵阀知识库」DSH 插件：先读手册的「硬性约束」，再按手册执行安装与验收，完成后报告结果；手册读不到时向我索取，不要凭推测操作。
+手册：https://raw.githubusercontent.com/Haraella-AI/pumpvalve-kb-plugin/main/docs/install.md
+
+服务器地址：https://<服务器 IP>/mcp
+根证书 SHA-256：<指纹>
+插件 commit：<40 位 commit>
+```
+
+参数说明：
+
+- **访问令牌**不写进提示词。凭据名默认为 `PUMP_KB_TOKEN`（可由插件配置 `tokenRef` 覆盖），值是服务端唯一的口令，由安装者本人到插件页「设置 → 连接设置」粘贴；写进聊天记录、命令行历史或配置文件都等同泄露。部署者处的取值在服务器 `/etc/pumpvalve-kb.env` 的 `PUMP_KB_TOKEN`。
+- **根证书 SHA-256** 仅在使用纯 IP 与 Caddy 内部 CA 时需要；若服务端使用备案域名与公网证书，删除该行并跳过手册第 1 节。
+- **插件 commit** 是 40 位 SHA，取本仓库当前 `main` 或部署者公布的发布 commit：`git ls-remote https://github.com/Haraella-AI/pumpvalve-kb-plugin.git refs/heads/main`，取第一列。安装地址由手册拼成 `github:Haraella-AI/pumpvalve-kb-plugin#<commit>`；不要写 `main` 或 tag。
+- **手册地址**首选 `raw.githubusercontent.com`。GitHub 不可达时可使用部署者提供的 Git 镜像仓库及其手册地址，但不要凭推测替换 URL。
 
 ## 收录哪些书
 
@@ -55,6 +74,7 @@
 | `src/errors.js` | 公共服务错误类型 `PumpKbError` |
 | `types/index.d.ts` | 给自研工具作者的类型声明与 `Context.pump` 扩展 |
 | `docs/DETAIL.md` | 插件详情页说明文档 |
+| `docs/install.md` | 客户端安装手册（Git 固定 commit 安装） |
 | `cordis.patch.yml` | 只插入 `pump-kb-mcp` 插件行 |
 | `test/` | 配置、连接状态、服务、入口与 Client 的纯 Node 测试 |
 
@@ -162,12 +182,9 @@ const result = await ctx.pump.callTool(
 
 ## 前置条件
 
-- 本机有一个插件 `.tgz`：从服务器 `/plugin/pump-kb-mcp-connection.tgz` 下载，放在
-  `~/.dsh/plugin-packages/` 之类不会被清理的目录。安装机**不需要** Git，也不需要克隆或保留仓库目录。
-- 用 DSH 插件页的 **Add plugin** 粘贴 `.tgz` 的绝对路径安装。**不要选「本地目录」**——
-  那会把依赖记成 `link:...`，插件会在源码目录移动或删除后失效。
-- 装完**保留该 `.tgz`**：profile 的依赖记的是它的绝对路径，删掉后 DSH 再装或卸任何插件都会报
-  `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL`。
+- 安装机有 Git（`git` 在 `PATH` 中），并能访问插件仓库 `https://github.com/Haraella-AI/pumpvalve-kb-plugin`。公开仓库走 HTTPS 无需账号；私有镜像需提前配置非交互 Git 凭据（DSH 的 Git 探测不会弹窗提示）。
+- 用固定 commit 的 Git 地址安装：`github:Haraella-AI/pumpvalve-kb-plugin#<40位commit>`。在 DSH 插件页 **Add plugin** 粘贴该地址，或由 Agent 调用 `plugin_manager install_bundle`。**不要选「本地目录」**（会记成 `link:...`）；也不要用已淘汰的 `.tgz`。
+- DSH 会把该 commit 的插件代码复制到 profile 的 `node_modules`，安装完成后不依赖本机源码目录；升级要卸载旧包后安装新 commit。
 - 插件声明运行时依赖 `@deepseek-ai/schemastery@~3.21.0`，安装时 pnpm 需要能从 npm registry 或
   本机 pnpm store/cache 解析它；完全离线且没有缓存的安装机需先准备对应缓存。
 - 服务器已部署 `pump-kb`，且 `https://<地址>/healthz` 返回 ok
@@ -210,7 +227,7 @@ const result = await ctx.pump.callTool(
 
 ## 本地校验
 
-在插件目录安装依赖后测试。此机器没有在 PATH 中提供 `node`，可直接使用运行中的
+在仓库根目录安装依赖后测试。此机器没有在 PATH 中提供 `node`，可直接使用运行中的
 Electron Node。测试不启动子进程，避免当前 DSH 沙箱对测试运行器 `spawn` 的限制：
 
 ```powershell
@@ -226,10 +243,12 @@ junction 在 Electron Node 里解析不到 `@deepseek-ai/cosmokit`。若换用 n
 ## 验证
 
 ```bash
-# 在服务器或任意能访问它的机器上
+# 在服务端仓库 pumpvalve-kb 中运行
 PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
   SSL_CERT_FILE=$HOME/.dsh/pki/pump-kb-ca.crt python tests/test_http.py
 ```
+
+验收脚本位于服务端仓库 [tests/test_http.py](https://github.com/Haraella-AI/pumpvalve-kb/blob/main/tests/test_http.py)。
 
 在 DSH 里问"离心泵汽蚀余量怎么计算"，应看到一次 `mcp__pump__search_book` 调用，回答在句中
 括注「（《现代泵理论与设计》5.5 节，第 93 页）」，不在文末另设出处清单。
@@ -240,17 +259,18 @@ PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
 
 问"图6-26 那条曲线说明什么"，`get_figure` 会把图片直接带回对话里，不需要访问服务器文件系统。
 
-发布插件包：在仓库根目录运行 `python scripts/pack_plugin.py`，产物在 `data/release/plugin/`
-（脚本自带产物校验，失败即非零退出）。上传到 `/srv/pump-kb/plugin/` 的步骤见
-`docs/deploy/server-deploy.md` 第 8 节。
+发布插件版本：在本仓库提交并推送，记录完整 commit SHA；安装手册与安装地址使用该 commit。客户端需要卸载旧包后安装新 commit。DSH 不会自动跟随分支更新，Git 安装也不显示 registry 插件的版本列表。
 
 ## 排错
 
 | 现象 | 原因 |
 |---|---|
-| 安装后 Source 是 `link:...` | 用了「本地目录」安装；卸载后改用 `.tgz` |
-| 找不到 `plugin/` 目录 | 安装不依赖仓库；从服务器 `/plugin/` 下载 `.tgz` |
-| 装别的插件报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL` | 安装本插件用的 `.tgz` 被删除或移动；放回原路径，或先卸载本插件再重装 |
+| 安装后 Source 是 `link:...` | 用了「本地目录」安装；卸载后改用 Git 地址 |
+| 安装报找不到 `git`、`GIT_FETCHER_GIT_NOT_FOUND` 或 `git executable not found` | 安装机没有 Git，或 Git 不在 DSH 进程的 `PATH`；安装/修复 Git 后重启 DSH |
+| 报 `Could not read from remote repository`、无法访问仓库或无权限 | 网络不可达，或私有仓库未配置 Git 凭据；先用 `git ls-remote` 验证，GitHub 不可达时改用可达镜像仓库 |
+| 提示 `already-installed` | profile 已有同名插件；先卸载旧包，再安装新 commit |
+| 安装后 Source 是 `file:...tgz` | 装的是旧版 tgz 包；先卸载，再按安装手册第 3.2 节迁移到 Git 安装 |
+| 装别的插件报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL` | 还有旧 `.tgz` 安装的依赖引用已删除的包；卸载对应旧包并迁移到 Git 安装 |
 | 设置页没有连接设置 | 浏览器侧未完成注册或配置表单未投影；重启 DSH，仍无时看插件列表里的错误信息 |
 | 工具不出现 | 服务地址未填、服务器不可达或凭据缺 `PUMP_KB_TOKEN` |
 | 调用 401 | 凭据里的 token 与服务端不一致 |

@@ -1,4 +1,4 @@
-# Local development only (not packed into the plugin tarball).
+# Local development settings for this plugin repository.
 # pnpm's default isolated layout may create Windows junctions that the
 # Electron Node runtime cannot resolve for @deepseek-ai/cosmokit; a hoisted
 # copy layout keeps `pnpm install` + `test/run.mjs` reproducible here.
