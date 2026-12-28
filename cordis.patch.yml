@@ -1,25 +1,20 @@
 # 泵阀知识库 MCP 连接。
 #
-# 这一行现在是一个真正的 Host 插件（index.js + client.js），不是直接把
-# dsh-mcp-client 钉在 YAML 里：它把服务器登记给 MCP 管理器，连接参数成为插件自己的
-# Config，因此能在「插件」页里用表单改（地址、凭据名、两个超时），改完即时重连。
+# 与内置钉钉插件、Designcenter MCP 插件同形态：bundle 只插入本插件一行，由插件
+# 自己持有外部能力。插件在 Host 中用 ctx.mcpManager.register() 登记远端服务，
+# 用官方 connectorAccounts 在插件页显示实时连接状态；连接参数都是本行的
+# volatile Config，可在插件页「设置」里直接编辑。所有服务端下发的工具都直接
+# 暴露，不再提供逐工具开关配置。
 #
-# 下面的 config 只是默认值；在表单里保存后，DSH 会把值写进 profile 的
-# cordis.patch.yml，以用户层覆盖这里的默认值（「恢复默认」即删除这层覆盖）。
+# 这里不写死任何真实地址：装上后在「设置 → 连接设置」里填服务地址。
+# 示例：https://203.0.113.10/mcp（RFC 5737 文档网段，不是真实主机）。
 #
 # 兼容性约定（服务端升级时这里通常不用改）：
-#   - serverName（代码里的 pump）是钉死的契约：mcp__pump__* 不变，会话历史与权限规则才不作废
-#   - 工具清单、参数 schema、协议版本全部由服务端下发，新增工具无需改配置
+#   - serverName（代码里的 pump）钉死：mcp__pump__* 不变，会话历史与权限规则才不作废
+#   - 工具清单、参数 schema、协议版本由服务端下发，新增工具无需改配置
 #   - 连接由 MCP 管理器托管：服务重启后自动重连，不必重启 DSH
 #   - 服务不可达时只缺这组工具，DSH 照常启动
 - insert:
     - id: pump-kb-mcp
       name: '@local/pump-kb-mcp-connection'
-      config:
-        # 这里不写死任何真实地址：装上后到插件页的「配置」里填。
-        # 示例：https://203.0.113.10/mcp（RFC 5737 文档网段，不是真实主机）
-        url: ''
-        # 令牌存在 DSH 凭据里，这里只写凭据名；Bearer 前缀由插件拼
-        tokenRef: PUMP_KB_TOKEN
-        startupTimeoutMs: 60000
-        toolCallTimeoutMs: 180000
+      config: {}

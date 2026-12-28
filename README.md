@@ -8,25 +8,17 @@
 - 服务器：`server/pump/server.py`（streamable-http + Bearer）
 - 语料：由服务器决定——`search_book` 的 `books` 字段能看到本次检索覆盖的书
 - 计算：检索结果与整页都带 `scripted`（本页已脚本化的公式 / 表），有多少就有多少
-- 工具：8 个，命名空间 `mcp__pump__*`
+- 工具：8 个，命名空间 `mcp__pump__*`，服务端下发的工具全部直接可用
 
 ## 收录哪些书
 
-**由服务器决定，不写在本插件里。** 加一本书要做的是在服务器上建库、重启服务；
-插件一行不用改，也不用重装——工具清单、参数 schema、书目列表都由服务端下发。
+**由服务器决定，不写在本插件里。** 加一本书要做的是在服务器上建库、重启服务；插件一行不用改，也不用重装。
 
-想知道现在有哪些书，三种办法任选：
-
-| 办法 | 看什么 |
-|---|---|
-| 调一次 `search_book` | 返回里的 `books` 列出本次检索覆盖的 slug |
-| 看任意一条检索结果 | `book` 字段就是出处，`read_page` / `get_figure` 可把它传回去 |
-
-页码与图号只在书内唯一，所以 `read_page` / `get_figure` 的 `book` 是必填的，取自
-检索结果的 `book` 字段（也接受书名）；同一本书内重复图号会返回 `candidates`。
-公式 id 与表号带书目前缀（`<book>:<id>`），`calculate` / `lookup_table` 不再单独传书。
-出处随文括注书名与页码，如「（《现代泵理论与设计》第249页）」，不设文末清单。
-
+想知道现在有哪些书，看 `search_book` 返回的 `books`，或者任意一条检索结果的 `book` 字段。
+页码与图号只在书内唯一，所以 `read_page` / `get_figure` 的 `book` 是必填的（取自检索结果，
+也接受书名）；同一本书内重复图号会返回 `candidates`。公式 id 与表号带书目前缀
+（`<book>:<id>`），`calculate` / `lookup_table` 不再单独传书。出处随文括注书名与页码，如
+「（《现代泵理论与设计》第249页）」，不设文末清单。
 
 ## 提供的工具
 
@@ -36,7 +28,7 @@
 |---|---|
 | `mcp__pump__search_book` | 混合检索（向量 + BM25 + RRF），返回命中片段，带该页的 `scripted`，可按学科 `scope` 收窄 |
 | `mcp__pump__read_page` | 读取某本书的某一页原文（可按 `offset`/`limit` 续读），带该页已脚本化的公式与表 |
-| `mcp__pump__read_section` | 读取某一节的全文（由 chunk 拼全，按 `[第N页]` 标注），带本节各页的可算资产 |
+| `mcp__pump__read_section` | 读取某一节的全文（按 `[第N页]` 标注），带本节各页的可算资产 |
 | `mcp__pump__get_figure` | 按书 + 图号取插图：**图片本身随结果返回**，题注与页码同时给出 |
 
 **计算**
@@ -51,6 +43,123 @@
 计算类工具的设计意图：**不让模型照着检索到的公式文本心算**。书上的印刷值本身可能印错
 （p692 的 pv 印成 4.68，实为 4.61），工具返回值才是准的。
 
+## 结构
+
+| 路径 | 作用 |
+|---|---|
+| `index.js` | Host 入口：注册 MCP 连接、插件页连接状态区，并提供 `ctx.pump` |
+| `client.js` | Client 入口：插件页前台的连接设置与访问令牌凭据（`plugins.bundle.settings`），通过 `ctx.configForms` 读写 Host 表单 |
+| `src/connection-config.js` | 连接字段默认值、约束、`refOf()` 与 `buildRegistration()` |
+| `src/connection-account.js` | 官方 connector-account 数据源、MCP 状态到页面展示的映射、本地化文案与重连操作 |
+| `src/service.js` | `ctx.pump` 的 `status`、`listTools`、`callTool` 实现 |
+| `src/errors.js` | 公共服务错误类型 `PumpKbError` |
+| `types/index.d.ts` | 给自研工具作者的类型声明与 `Context.pump` 扩展 |
+| `docs/DETAIL.md` | 插件详情页说明文档 |
+| `cordis.patch.yml` | 只插入 `pump-kb-mcp` 插件行 |
+| `test/` | 配置、连接状态、服务、入口与 Client 的纯 Node 测试 |
+
+## 连接与配置
+
+bundle patch 只插入本插件一行：
+
+```yaml
+- insert:
+    - id: pump-kb-mcp
+      name: '@local/pump-kb-mcp-connection'
+      config: {}
+```
+
+Host 在 `apply()` 中用 `ctx.mcpManager.register('pump', entry)` 登记远端服务。连接名为固定的
+`pump`，因此模型侧工具名保持 `mcp__pump__*`。服务端下发的工具全部直接暴露，插件不提供逐工具
+开关配置。服务地址留空时插件不登记连接（日志提示去设置页填写），并在插件页状态区显示「未配置」。
+停用或卸载插件会随生命周期卸载 MCP server 并撤回其工具。
+
+本插件 Config 字段：
+
+| 字段 | 默认值 | 说明 |
+|---|---|---|
+| `url` | 空 | MCP 服务地址，例如 `https://203.0.113.10/mcp`（RFC 5737 文档示例，不是真实主机） |
+| `tokenRef` | `PUMP_KB_TOKEN` | 存放访问令牌的 DSH 凭据名；设置页不显示，一般不用改 |
+| `startupTimeoutMs` | `60000` | 连接与初始工具发现的超时（1000–600000 ms） |
+| `toolCallTimeoutMs` | `180000` | 单次工具调用超时（1000–3600000 ms） |
+
+以上字段全部是 `volatile` 配置。`url` 与两个超时可在插件页「设置」直接编辑；`tokenRef` 不显示
+在设置页，可在 profile 的 `cordis.patch.yml` 中覆盖。保存后通过 `loader/volatile-update` 立即
+生效：连接字段改变会重建插件自己的 MCP 注册（卸载旧连接并挂载新连接）。无效值由 Schemastery
+schema 直接拒绝，不会被静默纠正（`url` 只接受空串或 `http(s)://` 地址，超时必须在给定范围内）。
+
+覆盖配置的示例（profile 的 `cordis.patch.yml`）：
+
+```yaml
+- id: pump-kb-mcp
+  config:
+    url: 'https://203.0.113.10/mcp'
+    startupTimeoutMs: 45000
+    toolCallTimeoutMs: 90000
+```
+
+如果 profile 或其它 bundle 仍登记了同名 `pump` MCP server（旧版本的 `dsh-mcp-client`
+行或历史 `pump-kb-mcp-server` 行），`mcpManager.register` 会因名称冲突拒绝加载；请先移除那些
+旧行，只保留本插件。
+
+## 插件页
+
+装好之后不用碰 YAML：侧栏 **插件** → 打开 **泵阀知识库**（`@local/pump-kb-mcp-connection`）
+→「**设置**」标签页。前台按顺序显示两块内容：
+
+1. **连接状态区**：由 Host 通过官方 `ctx.connectorAccounts` 注册表登记，显示泵阀知识库 MCP 的
+   实时状态、标题标签和操作按钮；浏览器不直接接触连接细节。
+2. **连接设置**：服务地址（整行）、访问令牌（密码框 + 保存/清除按钮 + 掩码与来源状态）、
+   连接超时、工具调用超时（两个超时并排两列）。保存后 Host 用新参数重建 MCP 连接。
+
+设置区使用插件自带的受控控件和样式，并沿用内置设置表单的主题 token、字段网格、信息图标、
+覆盖标记与保存按钮规范；不通过模块加载器依赖宿主内部的 Client UI 包。连接字段在被覆盖时显示
+「已覆盖」与「恢复默认」。
+
+连接状态由 `ctx.mcpManager.list()` 的 `pump` 条目实时驱动，并订阅 `mcp-manager/status`：
+
+| MCP 管理器状态 | 区域展示 | 可用操作 |
+|---|---|---|
+| `connected` | 已连接；显示已加载的工具数量 | 重新连接 |
+| `connecting` / `reconnecting` | 连接中 | 无 |
+| `closed`，或 `failed` 且原因为 `gave-up` / `reconnect-disabled` | 未连接 | 连接；调用 `mcpManager.restart('pump')` |
+| `failed`（`load`）、`waiting-authorization` 等可重试不可用 | 不可用，附失败原因 | 按状态显示重试 |
+| `waiting-credentials` | 不可用；提示保存访问令牌 | 无按钮；凭据更新后由 MCP 管理器自动重试 |
+| `failed` 且原因为 `cleanup` / `unclosed-generation`、`disabled` | 不可用，提示重启 DSH 或已停用 | 无 |
+| 地址为空（未登记） | 未配置；提示填写服务地址（不弹出首次启用引导） | 无 |
+
+连接状态区只提供重连/重试，不会另行创建第二个 MCP 连接。
+
+### 访问令牌
+
+**直接在插件页「设置 → 连接设置」的「访问令牌」里粘贴即可**，和「设置 → 模型」里填 API 密钥是同一条路：
+表单把值交给 `ctx.remote.credentials.set(refName, 值)`（`refName` 默认 `PUMP_KB_TOKEN`，
+来自配置里的 `tokenRef`），写进 `$DSH_HOME/.credentials.yaml`，**不进配置文件**。配置里只有
+凭据名（一般不用管，表单里不显示）。浏览器只能读回「已设置 / 未设置」、掩码与来源，永远拿不到
+明文。若旧配置的 `tokenRef` 不是合法短标识符（例如曾误粘贴令牌），Host 与页面都会回退到默认
+凭据名，保存设置页时会把该配置规范化。
+
+也可以绕开界面把令牌放在 `~/.dsh/.env` 的 `PUMP_KB_TOKEN=...`——那是凭据库的回退层，改动要
+**下次启动**才生效；界面里保存的凭据是热生效的，且 mcp-manager 会自动重建连接。
+
+## 自研工具接口
+
+核心插件激活后，其他插件可声明 `inject: ['pump']`：
+
+```js
+const result = await ctx.pump.callTool(
+  'search_book',                     // 原始名或 mcp__pump__* 全名
+  { query: '离心泵汽蚀余量', top_k: 5 },
+  { agent: exec.agent, signal: exec.signal }, // 来自自研工具的 execute(args, exec)
+)
+```
+
+`callTool` 将调用交给 `ctx.tools.execute()`，复用已经登记的工具和 DSH 的
+策略/审批/取消链路，而不是直接调用工具内部函数或再开 MCP 连接。它是独立的程序化 root
+调用，不是嵌套程序调用：不会以嵌套 `tool/call`/`tool/result` 事件写入 Session，结果由外层
+原生工具返回。`listTools()` 返回 DSH 注册表中当前可见的全部 `mcp__pump__*` 工具。接口约定详见
+`types/index.d.ts`。
+
 ## 前置条件
 
 - 本机有一个插件 `.tgz`：从服务器 `/plugin/pump-kb-mcp-connection.tgz` 下载，放在
@@ -59,6 +168,8 @@
   那会把依赖记成 `link:...`，插件会在源码目录移动或删除后失效。
 - 装完**保留该 `.tgz`**：profile 的依赖记的是它的绝对路径，删掉后 DSH 再装或卸任何插件都会报
   `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL`。
+- 插件声明运行时依赖 `@deepseek-ai/schemastery@~3.21.0`，安装时 pnpm 需要能从 npm registry 或
+  本机 pnpm store/cache 解析它；完全离线且没有缓存的安装机需先准备对应缓存。
 - 服务器已部署 `pump-kb`，且 `https://<地址>/healthz` 返回 ok
 - DSH 凭据里有一条 `PUMP_KB_TOKEN`，值与服务端一致
 - 纯 IP 部署用的是 Caddy 内部 CA 签的 IP 证书，本机必须信任这个 CA，否则连接会报
@@ -74,64 +185,14 @@
   `-k` 关掉了这一次的校验，所以**指纹必须核对**，对不上就不能用。设完要**重启 DSH**
   （Node 只在进程启动时读这个变量）。有备案域名、走公网证书时不需要这一步。
 
-### token 放哪
-
-**直接在插件配置页的「访问令牌」里粘贴即可**，和「设置 → 模型」里填 API 密钥是同一条路：
-表单把值交给 `ctx.remote.credentials.set('PUMP_KB_TOKEN', 值)`，写进
-`$DSH_HOME/.credentials.yaml`，**不进配置文件**。配置里只有凭据名
-（`tokenRef: PUMP_KB_TOKEN`，一般不用管，表单里也不显示）。
-
-也可以绕开界面把令牌放在 `~/.dsh/.env` 的 `PUMP_KB_TOKEN=...`——那是凭据库的回退层，改动要
-**下次启动**才生效；界面里保存的凭据是热生效的，且 mcp-manager 会自动重建连接。
-
-## 配置（图形化）
-
-装好之后不用碰 YAML：
-
-1. 侧栏 **插件** → 已安装插件里打开 **泵阀知识库**（`@local/pump-kb-mcp-connection`）；
-2. 在 `pump-kb-mcp` 这一行点标题右侧的 **›**（行详情页）；
-3. **服务地址**：填 `https://<服务器地址>/mcp`；
-4. **访问令牌**：粘贴服务器的 `PUMP_KB_TOKEN` → **保存令牌**；下方的「已设置 / 未设置」是从凭据库读回的状态；
-5. **连接超时**、**工具调用超时**：一般不用动 → **保存** 把地址与两个超时一起落盘。
-
-两处保存都是即时的：令牌写凭据库、配置写 profile 的 patch，mcp-manager 随即重建连接，
-不用重启、不用重装。
-
-**恢复默认**删掉的只是用户层覆盖，值回到 `cordis.patch.yml` 里的那份默认（令牌不受影响，
-它在凭据库里，要用「清除令牌」才会删）。
-
-| 字段 | 默认 | 说明 |
-|---|---|---|
-| 服务地址 | 空 | 形如 `https://203.0.113.10/mcp`（文档示例地址），首次使用时填自己的服务器 |
-| 访问令牌 | 未设置 | 服务器的 `PUMP_KB_TOKEN`，写进 DSH 凭据；浏览器只能看到掩码与来源 |
-| 连接超时 | 60000 ms | 连接 + 首次工具发现的预算 |
-| 工具调用超时 | 180000 ms | 检索要等知识库加载，`get_figure` 还要回传整张插图 |
-
-配置值存在 profile 的 `cordis.patch.yml`（用户层），本包自带的 `cordis.patch.yml` 是默认层。
-两层都由程序写，除非要做没有界面的批量部署，否则不用手改。
-
-### 它是怎么接起来的
-
-包里有宿主与浏览器两半：
-
-- `index.js` 把服务器登记给 DSH 的 MCP 管理器（`ctx.mcpManager.register('pump', …)`），
-  配置字段都标了 `.volatile()`——只有 volatile 字段会被投影成 settings 命名空间；
-- `client.js` 往「插件」页的 `plugins.row.config` 插槽注册一个页面，键是
-  `@local/pump-kb-mcp-connection#pump-kb-mcp`（包名#行 id），这就是上面那个 **配置** 入口的来源；
-- 配置保存走 `form.mutate`（ConfigEditor 写回 patch 并校验 revision）；令牌保存走
-  `ctx.remote.credentials.set(ref, value)`，落在凭据库，浏览器只读得回掩码与来源。
-
-`serverName` 固定为 `pump`，所以 `mcp__pump__*` 不变；令牌始终以
-`${credential:…}` 模板的形式存在，明文只落在 DSH 凭据里。
-
 ## 服务端升级时插件要不要跟着改
 
-**绝大多数情况不用。** 工具清单、参数 schema、协议版本都由服务端下发，插件不硬编码。
+**绝大多数情况不用。** 工具清单、参数 schema 与协议版本由服务端下发，模型侧工具随连接自动刷新。
 
 | 服务端变化 | 插件 | 说明 |
 |---|---|---|
-| 新增一本书 | 不改 | 书目与工具清单都由服务端下发；插件文案写的是能力，不是馆藏 |
-| 新增 / 删除工具 | 不改 | 服务端的工具列表通知会刷新注册；8 个变 9 个不需要动这里 |
+| 新增一本书 | 不改 | 书目由服务端下发；插件文案写的是能力，不是馆藏 |
+| 新增 / 删除工具 | 不改 | 服务端的工具列表通知刷新注册，所有下发工具直接可用 |
 | 工具增删参数 | 不改 | input schema 随工具定义下发 |
 | 升级 MCP 协议版本 | 不改 | SDK 优先 `2026-07-28`，自动回退旧修订 |
 | 重启、换容器、滚动升级 | 不改 | 连接由 MCP 管理器托管，断线自动重连 |
@@ -146,6 +207,21 @@
 
 服务端版本与数据版本会随 `calculate` / `lookup_table` 的 `kb_version` 回传（形如
 `2.2.0+d-1a2b3c4d5e`）。两台机器报出不同的值，说明数据版本不一致，而不是插件坏了。
+
+## 本地校验
+
+在插件目录安装依赖后测试。此机器没有在 PATH 中提供 `node`，可直接使用运行中的
+Electron Node。测试不启动子进程，避免当前 DSH 沙箱对测试运行器 `spawn` 的限制：
+
+```powershell
+pnpm install
+$env:ELECTRON_RUN_AS_NODE = '1'
+& $env:DSH_NODE_EXECUTABLE test/run.mjs
+```
+
+仓库里的 `pnpm-workspace.yaml` 把开发依赖装成 hoisted copy 布局，避免 Windows 上 pnpm 的
+junction 在 Electron Node 里解析不到 `@deepseek-ai/cosmokit`。若换用 npm，可直接运行 `npm test`。
+`node --test` 在本机沙箱中会因测试运行器尝试启动子进程而报 `spawn EPERM`；这不是测试断言失败。
 
 ## 验证
 
@@ -164,20 +240,6 @@ PUMP_KB_URL=https://<你的服务器>/mcp PUMP_KB_TOKEN=<token> \
 
 问"图6-26 那条曲线说明什么"，`get_figure` 会把图片直接带回对话里，不需要访问服务器文件系统。
 
-## 本机联调（stdio）
-
-改服务端代码时，可以不起 HTTP、桌面端直连本仓库：
-
-```yaml
-transport: stdio
-command: '<repo>/.venv/Scripts/python.exe'
-args: ['<repo>/server/pump/server.py']
-cwd: '<repo>'
-```
-
-要求本机装了 Python 与 `requirements/full.txt`（`scripts/bootstrap.ps1 -Tier full`）。
-**不要**把它当生产形态：每台机器各存一份语料和索引，就会出现"甲和乙都带页码、数字却不同"的版本漂移。
-
 发布插件包：在仓库根目录运行 `python scripts/pack_plugin.py`，产物在 `data/release/plugin/`
 （脚本自带产物校验，失败即非零退出）。上传到 `/srv/pump-kb/plugin/` 的步骤见
 `docs/deploy/server-deploy.md` 第 8 节。
@@ -189,8 +251,10 @@ cwd: '<repo>'
 | 安装后 Source 是 `link:...` | 用了「本地目录」安装；卸载后改用 `.tgz` |
 | 找不到 `plugin/` 目录 | 安装不依赖仓库；从服务器 `/plugin/` 下载 `.tgz` |
 | 装别的插件报 `ERR_PNPM_TARBALL_READ_LOCAL_TARBALL` | 安装本插件用的 `.tgz` 被删除或移动；放回原路径，或先卸载本插件再重装 |
-| 工具不出现 | 服务器不可达；或凭据缺 `PUMP_KB_TOKEN`（日志会写 `waiting-credentials`） |
+| 设置页没有连接设置 | 浏览器侧未完成注册或配置表单未投影；重启 DSH，仍无时看插件列表里的错误信息 |
+| 工具不出现 | 服务地址未填、服务器不可达或凭据缺 `PUMP_KB_TOKEN` |
 | 调用 401 | 凭据里的 token 与服务端不一致 |
 | 调用 421 | 服务端设了 `PUMP_KB_ALLOWED_HOSTS` 却没列上你的域名 |
 | 首次检索很慢 | 服务端在加载 bge-m3（约 40 s），之后毫秒级 |
 | 报 `kb_version` 不一致 | 数据版本不同，不是连接问题 |
+| 状态区一直是「未配置」 | 在「连接设置」填写服务地址并点「保存」 |

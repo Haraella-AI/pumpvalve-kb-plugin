@@ -1,0 +1,8 @@
+# Local development only (not packed into the plugin tarball).
+# pnpm's default isolated layout may create Windows junctions that the
+# Electron Node runtime cannot resolve for @deepseek-ai/cosmokit; a hoisted
+# copy layout keeps `pnpm install` + `test/run.mjs` reproducible here.
+packages:
+  - .
+nodeLinker: hoisted
+packageImportMethod: copy

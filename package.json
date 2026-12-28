@@ -1,31 +1,49 @@
 {
   "name": "@local/pump-kb-mcp-connection",
-  "version": "1.4.2",
+  "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Connects the remote pump and valve design knowledge base MCP server over Streamable HTTP, exposes eight tools as mcp__pump__*, and edits the endpoint, credential, and timeouts in a DSH settings form.",
+  "description": "Connects the remote pump and valve design knowledge-base MCP server over Streamable HTTP, shows its live connection on the Plugins page, edits the endpoint and access token there, and exposes ctx.pump for building native tools.",
   "keywords": [
     "dsh",
+    "dsh-plugin",
     "mcp",
     "pump",
     "valve",
     "knowledge-base",
     "engineering"
   ],
+  "types": "./types/index.d.ts",
   "exports": {
-    ".": "./index.js",
+    ".": {
+      "types": "./types/index.d.ts",
+      "default": "./index.js"
+    },
     "./client": "./client.js",
+    "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg"
   },
   "files": [
     "index.js",
     "client.js",
+    "src",
+    "types",
     "cordis.patch.yml",
     "locale/*.json",
+    "docs",
     "icon.svg",
     "README.md"
   ],
+  "scripts": {
+    "test": "node test/run.mjs"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "~3.21.0"
+  },
+  "engines": {
+    "dsh": "^0.4.0-rc.1"
+  },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -35,6 +53,7 @@
       "immediately": true,
       "inject": [
         "@deepseek-ai/dsh-client-ui-plugin-manager",
+        "@deepseek-ai/dsh-client-ui-settings",
         "@deepseek-ai/dsh-api-remotes"
       ]
     }
